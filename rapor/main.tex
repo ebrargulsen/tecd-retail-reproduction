@@ -1,0 +1,354 @@
+\documentclass[conference,a4paper]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[turkish,shorthands=off]{babel}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usepackage[hidelinks]{hyperref}
+\usepackage{url}
+
+\renewcommand{\IEEEkeywordsname}{Anahtar Kelimeler}
+
+\begin{document}
+
+\title{T-ECD: Büyük Ölçekli Çapraz Alan E-Ticaret Veri Seti Üzerinde Öneri Sistemlerinin Yeniden Üretimi}
+
+\author{\IEEEauthorblockN{[Ad Soyad]}
+\IEEEauthorblockA{\textit{[Öğrenci No]} \\
+\textit{Veri Madenciliği ve Bilgi Keşfi Dersi} \\
+Yıldız Teknik Üniversitesi, İstanbul, Türkiye \\
+[e-posta]}}
+
+\maketitle
+
+\begin{abstract}
+Bu çalışmada KDD 2026'da yayımlanan T-ECD makalesinin retail alanındaki sonraki ürün tahmini deneyleri, açık T-ECD-Small veri seti üzerinde Google Colab (tek T4 GPU) ile yeniden üretilmiştir. Yedi model (TopPop, TopPers, ALS, NCF, NCF-BPR, SASRec, HSTU) makaledeki zaman bölmesi ve resmi koddaki metrik tanımlarıyla değerlendirilmiş; ayrıca çapraz alan (RQ2) ve view olaylarının etkisi (RQ3) sorularına karşılık gelen deneyler yapılmıştır. Makalenin ana bulgusu doğrulanmıştır: tekrarlı alışverişin yoğun olduğu retail alanında en iyi model kişisel popülerliktir (TopPers, Recall@200 = 0,246; makale 0,215). Klasik modellerin sıralaması makaleyle aynıdır. Sıralı modeller ilk denemede makalenin \%30--43 gerisinde kalmış; negatif örnekleme yöntemi düzeltilince HSTU 0,087'den 0,132'ye (makale 0,152) yükselmiş ve makaledeki HSTU $>$ SASRec sıralaması elde edilmiştir. Çapraz alan deneyinde MD$\rightarrow$SD eğitimi SASRec'te \%7,7 kazanç sağlamıştır; makaledeki değer \%7,0'dır.
+\end{abstract}
+
+\begin{IEEEkeywords}
+öneri sistemleri, sıralı öneri, çapraz alan öğrenme, e-ticaret, yeniden üretilebilirlik
+\end{IEEEkeywords}
+
+\section{Giriş}
+Seçilen bildiri, Liakhnovich vd.\ tarafından KDD '26'da yayımlanan \textit{T-ECD: A Large-Scale Cross-Domain E-Commerce Dataset for Industrial Recommender Systems} çalışmasıdır~\cite{tecd}. Makale, bir bankacılık ekosisteminden türetilmiş, 44 milyon kullanıcı ve 135 milyar etkileşim içeren açık bir öneri sistemi veri seti sunar ve bu veri üzerinde temel modellerin sonuçlarını raporlar.
+
+Ele alınan problem sonraki ürün tahminidir: kullanıcının geçmiş etkileşimlerine bakılarak gelecek haftada etkileşime gireceği ürünler, tüm ürün kataloğu içinde sıralanır. Bu bir veri madenciliği görevi olarak örüntü keşfine dayanır: tekrar alım alışkanlıkları, ürünler arası birlikte görülme ve davranışın zamansal sırası.
+
+Bu raporun amacı makalenin retail alanı sonuçlarını aynı veri ve benzer yöntemlerle yeniden üretmek, sonuçları makaleyle karşılaştırmak ve farkları açıklamaktır. Çalışmanın kapsamı şudur:
+\begin{itemize}
+\item Retail alanında yedi temel model (makale Tablo~4, ``Anon.'' sütunu),
+\item RQ2: marketplace geçmişini eklemenin etkisi (makale Tablo~5),
+\item RQ3: view olaylarını diziye eklemenin etkisi (makale Tablo~5),
+\item sıralı modeller için kendi iyileştirme (ablasyon) deneyimiz.
+\end{itemize}
+RQ1 (anonimleştirmenin etkisi) orijinal iç veriye, RQ4 (tam veri ölçeği) ise 8$\times$H100 donanıma ihtiyaç duyduğundan yalnızca tartışılmıştır.
+
+\section{Makalenin Özeti}
+
+\subsection{Veri Seti}
+T-ECD, T-Bank ekosisteminin beş alanını kapsar: marketplace, retail (market alışverişi), payments, offers (kampanyalar) ve reviews. Kullanıcı ve marka kimlikleri alanlar arasında ortaktır; bu sayede çapraz alan öğrenme çalışılabilir. Aktif kullanıcıların \%93'ü birden fazla alanda etkindir. Küçük sürüm T-ECD-Small, payments hariç dört alandan rastgele seçilmiş 3,5 milyon kullanıcı ve yaklaşık 1 milyar etkileşim içerir~\cite{hf}.
+
+\subsection{Araştırma Soruları}
+Makalenin dört araştırma sorusu ve bulguları Tablo~\ref{tab:rq} içinde özetlenmiştir.
+
+\begin{table}[htbp]
+\caption{Makalenin Araştırma Soruları ve Bulguları}
+\label{tab:rq}
+\centering
+\footnotesize
+\begin{tabular}{@{}L{0.7cm}L{3.2cm}L{3.9cm}@{}}
+\toprule
+Soru & İçerik & Makalenin bulgusu \\
+\midrule
+RQ1 & Anonim veri orijinal iç veriye ne kadar benziyor? & Recall@200 \%20--35 düşüyor; modellerin sıralaması korunuyor \\
+RQ2 & Birden fazla alanın verisi tek alana göre fayda sağlıyor mu? & MD$\rightarrow$SD küçük ama güvenilir kazanç (retail'de +\%7); tam MD eğitimi \%60--75 düşüş \\
+RQ3 & View olaylarını diziye eklemek ne yapıyor? & Alana ve modele bağlı; retail'de genelde zarar veriyor \\
+RQ4 & Tam veriye ölçeklenince ne değişiyor? & HSTU uzun ve heterojen geçmişlerden daha çok yararlanıyor \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Yöntem ve Modeller}
+Görev sonraki ürün tahminidir. Son 7 gün test, önceki 7 gün doğrulama (val) olarak ayrılır ve aralarına 1 günlük boşluk konur. Ana metrik Recall@200'dür; NDCG ve MAP da raporlanır. Sıralı modellerde her olay ürün, marka, eylem ve alan gömmelerinin toplamıdır; diziler 500 olaya kırpılır. Eğitimde Adam, kosinüs öğrenme oranı takvimi ve tüm kataloğa ölçeklenebilen \textit{scalable cross-entropy} kaybı kullanılır~\cite{code}.
+
+Karşılaştırılan modeller TopPop (genel popülerlik), TopPers (genel popülerlik + kullanıcının kendi geçmişi), ALS (implicit matris ayrıştırma)~\cite{als}, NCF ve NCF-BPR (sinirsel işbirlikçi filtreleme)~\cite{ncf}, SASRec (öz-dikkat tabanlı sıralı model)~\cite{sasrec} ve HSTU (uzun ve heterojen diziler için tasarlanmış sıralı model)~\cite{hstu}'dur.
+
+Retail için en iyi model TopPers'tir (Recall@200 = 0,215). Bunu ALS (0,176), HSTU (0,152) ve SASRec (0,142) izler. Makale bunu retail'deki yüksek tekrar oranına bağlar.
+
+\section{Veri Seti ve Keşifsel Analiz}
+T-ECD-Small'un retail ve marketplace alanları Hugging Face'ten~\cite{hf} gün gün indirilmiştir: her alan için 227 gün, retail 1,84~GB ve marketplace 1,11~GB. Colab'ın yaklaşık 13~GB'lık RAM sınırı nedeniyle her gün ayrı işlenmiş, view dışındaki (pozitif) olaylar Parquet olarak saklanmıştır. İlk iki günlük örnekte olayların \%95'i view'dür; geri kalanı order, cart ve click olaylarıdır. Temel istatistikler Tablo~\ref{tab:stats} içinde verilmiştir.
+
+\begin{table}[htbp]
+\caption{Veri Seti İstatistikleri (Bizim: Small, Makale: Tam Veri)}
+\label{tab:stats}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+& \multicolumn{2}{c}{Retail} & \multicolumn{2}{c}{Marketplace} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Ölçü & Bizim & Makale & Bizim & Makale \\
+\midrule
+Toplam olay & 265,7 M & 3,8 B & 129,9 M & 2,2 B \\
+Pozitif olay & 13,5 M & -- & 4,3 M & -- \\
+Kullanıcı & 122.019 & 2,2 M & 551 bin & 22,7 M \\
+Ürün & 179.386 & 333 bin & 410 bin & 6,4 M \\
+Medyan etkileşim$^{a}$ & 21 & 45 & 4 & 31 \\
+Tekrar oranı & 5,37 & 4,69 & 0,47 & 0,60 \\
+\%5 kapsayan ürün & 15 & 192 & 4 & 9 \\
+\bottomrule
+\end{tabular}\\[2pt]
+{\scriptsize $^{a}$Kullanıcı başına; bizde yalnız pozitif olaylar, makalede tüm olaylar.}
+\end{table}
+
+Tekrar oranı, kullanıcının pozitif etkileşimlerinden beşten fazla kez etkileşime girdiği ürünlere ait olanların ortalama yüzdesidir. Retail'de tekrar oranı marketplace'in yaklaşık 11 katıdır; yani kullanıcılar marketten aynı ürünleri tekrar tekrar alır. Bu bulgu, kişisel popülerlik modelinin neden çok güçlü çıktığını açıklar. Ürün kapsama ve medyan değerleri doğrudan karşılaştırılamaz, çünkü makale tam veriyi ve tüm olayları, biz ise örneklenmiş Small sürümün pozitif olaylarını kullandık. Yine de ``az sayıda ürün etkileşimin büyük payını alır'' deseni her iki veride de görülür.
+
+İşlenmiş veriden üç deney ayarı üretilmiştir (Tablo~\ref{tab:settings}). \texttt{sd\_pos}'ta test kullanıcısı başına ortalama 25,7 hedef ürün vardır ve test hedeflerinin \%94,3'ü eğitim döneminde de görülmüştür.
+
+\begin{table}[htbp]
+\caption{Deney Ayarları}
+\label{tab:settings}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}L{2.25cm}L{2.15cm}rrr@{}}
+\toprule
+Ayar & İçerik & Kullanıcı & Ürün & Test k. \\
+\midrule
+\texttt{sd\_pos} & Retail, yalnız pozitif & 122.019 & 179.386 & 11.203 \\
+\texttt{sd\_all\_sample} & Retail, view dahil; kullanıcıların 1/10'u & 13.873 & 189.637 & 1.148 \\
+\texttt{md\_pos} & Retail + marketplace pozitif & 122.019 & 324.216 & 12.499 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Yöntem}
+
+\subsection{Zaman Bölmesi}
+Resmi koddaki yapılandırmanın aynısı kullanılmıştır: eğitim $\leq$ gün 1291, 1 gün boşluk, val gün 1293--1299, 1 gün boşluk, test gün 1301--1307. Bir kullanıcının hedefi, ilgili 7 günlük pencerede view olmayan bir olayla etkileşime girdiği tekil retail ürünleridir.
+
+\subsection{Değerlendirme Metrikleri}
+Resmi koddaki tanımlar birebir uygulanmış ve bağımsız bir referans uygulamayla doğrulanmıştır. $T$ kullanıcının hedef kümesi, $\mathrm{rel}_j$ ise $j$. sıradaki önerinin hedefte olup olmadığıdır ($0$ veya $1$):
+\begin{equation}
+\mathrm{Recall@}K = \frac{\sum_{j=1}^{K} \mathrm{rel}_j}{|T|}
+\end{equation}
+\begin{equation}
+\mathrm{NDCG@}K = \frac{\sum_{j=1}^{K} \mathrm{rel}_j / \log_2(j+1)}{\sum_{j=1}^{\min(|T|,K)} 1/\log_2(j+1)}
+\end{equation}
+\begin{equation}
+\mathrm{MAP@}K = \frac{1}{\min(|T|,K)} \sum_{j=1}^{K} \mathrm{rel}_j \cdot \frac{\sum_{i=1}^{j} \mathrm{rel}_i}{j}
+\end{equation}
+Aday kümesi tüm retail ürünleridir (179.386). Kullanıcının daha önce etkileşime girdiği ürünler filtrelenmez, çünkü retail'de tekrar alım beklenen davranıştır. Test, \texttt{sd\_pos}'taki 11.203 test kullanıcısının tamamı üzerinde yapılmıştır; hiperparametre ve epok seçimi için sabit tohumla seçilen 5.000 val kullanıcısı kullanılmıştır.
+
+\subsection{Modeller}
+\textbf{TopPop:} Her kullanıcıya eğitimde en çok etkileşim alan ürünler önerilir.
+
+\textbf{TopPers:} Skor, genel sayım ile kullanıcının o ürünle etkileşim sayısı $\times$ (en büyük genel sayım + 1) toplamıdır. Böylece önce kullanıcının kendi aldıkları (sıklık sırasıyla), sonra genel popüler ürünler gelir.
+
+\textbf{ALS:} \texttt{implicit} kütüphanesi kullanılmış; val üzerinde gömme boyutu $\{64, 128, 256\}$ ve alpha $\{1, 10\}$ ızgarası taranmıştır~\cite{als}.
+
+\textbf{NCF / NCF-BPR:} GMF + MLP mimarisi; sırasıyla nokta tabanlı (BCE) ve ikili sıralama (BPR) kaybıyla en fazla 6 epok eğitilmiş, en iyi epok val'de seçilmiştir~\cite{ncf}.
+
+\textbf{SASRec / HSTU:} Her olay ürün + marka + eylem + alan gömmelerinin toplamıdır. SASRec sondan geriye konum gömmesi~\cite{sasrec}, HSTU ise SiLU dikkat, U kapısı ve göreli konum yanlılığı kullanır~\cite{hstu}. Çıkış skoru, son gizli durum ile ürün gömmesinin iç çarpımıdır.
+
+\subsection{Makaleden Farklar}
+Farkların tümü ders kapsamındaki donanımdan (Colab, tek T4 GPU, $\sim$13~GB RAM) kaynaklanır (Tablo~\ref{tab:diff}).
+
+\begin{table}[htbp]
+\caption{Makale ile Bu Çalışma Arasındaki Farklar}
+\label{tab:diff}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}L{2.0cm}L{2.4cm}L{3.8cm}@{}}
+\toprule
+Konu & Makale / resmi kod & Bu çalışma \\
+\midrule
+Donanım & H100, 128 GB RAM & T4, $\sim$13 GB RAM \\
+Sıralı model boyutu & $d$=256, 4 katman & 128$\times$2 (temel); 256$\times$4 ayrıca denendi \\
+Maks.\ dizi uzunluğu & 500 & 200 (medyan dizi 21 olay) \\
+Kayıp fonksiyonu & Scalable CE & Örneklenmiş softmax: 4096 düzgün negatif; iyileştirmede 8192 popülerlik karışımlı negatif + logQ \\
+Klasik modellerde test geçmişi & Yalnız eğitim dönemi & Val haftası dahil ($\leq$ gün 1299) \\
+RQ2 ek alanları & Marketplace + offers & Yalnız marketplace \\
+RQ3 kullanıcıları & Tümü & 1/10 (RAM sınırı) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Deneyler ve Sonuçlar}
+
+\subsection{Temel Modeller}
+Retail'de modellerin sıralaması makaleyle büyük ölçüde aynıdır: TopPers $>$ ALS $>$ NCF modelleri ve sıralı modeller $>$ TopPop (Şekil~\ref{fig:recall}). Klasik modellerin hepsi makalenin \%7--30 üzerindedir; sıralı modeller ise iyileştirmeden sonra bile \%13--21 gerididir. Diğer metrikler Tablo~\ref{tab:main} içinde verilmiştir.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  ybar, bar width=5pt, width=\columnwidth, height=5.2cm,
+  ymin=0, ymax=0.27, ylabel={Recall@200},
+  symbolic x coords={TopPop,TopPers,ALS,NCF,NCF-BPR,SASRec,HSTU},
+  xtick=data, x tick label style={rotate=30, anchor=east, font=\scriptsize},
+  y tick label style={font=\scriptsize, /pgf/number format/fixed, /pgf/number format/precision=2},
+  legend style={at={(0.98,0.97)}, anchor=north east, font=\scriptsize},
+  enlarge x limits=0.08]
+\addplot[fill=blue!60] coordinates {(TopPop,0.105) (TopPers,0.246) (ALS,0.227) (NCF,0.140) (NCF-BPR,0.143) (SASRec,0.112) (HSTU,0.132)};
+\addplot[fill=gray!45] coordinates {(TopPop,0.098) (TopPers,0.215) (ALS,0.176) (NCF,0.122) (NCF-BPR,0.110) (SASRec,0.142) (HSTU,0.152)};
+\legend{Bu çalışma, Makale}
+\end{axis}
+\end{tikzpicture}
+\caption{Retail test kümesinde Recall@200: bu çalışma ve makale (Tablo~4, Anon.). SASRec ve HSTU için val'de seçilen iyileştirilmiş sürümler gösterilmiştir.}
+\label{fig:recall}
+\end{figure}
+
+\begin{table}[htbp]
+\caption{Retail Test Sonuçları (11.203 Kullanıcı)}
+\label{tab:main}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+& \multicolumn{2}{c}{Recall@200} & & \multicolumn{2}{c}{NDCG@200} & \\
+\cmidrule(lr){2-3}\cmidrule(lr){5-6}
+Model & Bizim & Makale & R@10 & Bizim & Makale & MAP@200 \\
+\midrule
+TopPop & 0,105 & 0,098 & 0,039 & 0,107 & 0,093 & 0,032 \\
+TopPers & \textbf{0,246} & \textbf{0,215} & \textbf{0,099} & \textbf{0,232} & \textbf{0,203} & \textbf{0,098} \\
+ALS & 0,227 & 0,176 & 0,050 & 0,159 & 0,142 & 0,046 \\
+NCF & 0,140 & 0,122 & 0,044 & 0,133 & 0,108 & 0,040 \\
+NCF-BPR & 0,143 & 0,110 & 0,045 & 0,135 & 0,099 & 0,040 \\
+SASRec$^{a}$ & 0,112 & 0,142 & 0,040 & 0,110 & 0,125 & 0,033 \\
+HSTU$^{b}$ & 0,132 & 0,152 & 0,045 & 0,126 & 0,133 & 0,037 \\
+\bottomrule
+\end{tabular}\\[2pt]
+{\scriptsize $^{a}$v2\_big, $^{b}$v2\_neg; sürümler val sonucuna göre seçilmiştir.}
+\end{table}
+
+ALS, Recall@200'de TopPers'a yaklaşır (0,227 ve 0,246), ama NDCG@200'de belirgin biçimde geridedir (0,159 ve 0,232). Yani ALS doğru ürünleri ilk 200'e sokar ama üst sıralara taşıyamaz; TopPers ise kullanıcının sık aldığı ürünleri doğrudan en üste koyar.
+
+\subsection{Sıralı Modellerin İyileştirilmesi (Ablasyon)}
+Negatif örnekleme yöntemini değiştirmek HSTU'nun Recall@200 değerini \%52 artırmıştır (Tablo~\ref{tab:abl}). İlk denemede negatifler tüm katalogdan eşit olasılıkla seçiliyordu; bunların çoğu neredeyse hiç alınmayan ürünlerdir ve model popüler ürünleri birbirinden ayırmayı öğrenemez. \texttt{v2\_neg}'de negatiflerin yarısı popülerlik dağılımından çekilir ve örnekleme yanlılığı logQ düzeltmesiyle giderilir~\cite{logq}. \texttt{v2\_big} buna ek olarak resmi koddaki mimari boyutu (256$\times$4) kullanır.
+
+\begin{table}[htbp]
+\caption{Sıralı Model Ablasyonu (Recall@200; Parantez İçinde En İyi Epok)}
+\label{tab:abl}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+Model & Küme & Temel & v2\_neg & v2\_big & Makale \\
+\midrule
+\multirow{2}{*}{SASRec} & Test & 0,100 & 0,102 & \textbf{0,112} & 0,142 \\
+ & Val & 0,107 (5) & 0,107 (1) & 0,119 (4) & -- \\
+\midrule
+\multirow{2}{*}{HSTU} & Test & 0,087 & \textbf{0,132} & 0,121 & 0,152 \\
+ & Val & 0,092 (2) & 0,138 (3) & 0,126 (3) & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Her model için nihai sürüm val sonucuna göre seçilmiştir (SASRec: \texttt{v2\_big}, HSTU: \texttt{v2\_neg}); test sonucu seçimde kullanılmamıştır. İyileştirme sonrası makaledeki HSTU $>$ SASRec sıralaması elde edilmiştir. HSTU'nun NDCG@200 değeri de 0,060'tan 0,126'ya çıkmıştır. Val eğrileri en iyi epoktan sonra düşmektedir (örneğin HSTU \texttt{v2\_neg}: 0,138'den 0,080'e); bu, öğrenme oranı takviminin daha da ayarlanabileceğini gösterir.
+
+\subsection{RQ3: View Olaylarının Etkisi}
+View olaylarını eklemek HSTU'da Recall@200'ü \%15 düşürmüştür (Tablo~\ref{tab:rq3}); bu, makalenin retail için verdiği yönle uyumludur. Deney, kullanıcıların 1/10'unda (1.148 test kullanıcısı) ve temel ayarlarla yapılmıştır.
+
+\begin{table}[htbp]
+\caption{RQ3: View Olaylarının Etkisi (Recall@200)}
+\label{tab:rq3}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Model & Yalnız pozitif & Tüm olaylar & Değişim & Makale \\
+\midrule
+SASRec & 0,102 & 0,104 & +\%2,4 & $-$\%28,9 \\
+HSTU & 0,102 & 0,087 & $-$\%15,2 & $-$\%9,9 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+SASRec'teki küçük artış (0,002) bu örneklem büyüklüğünde gürültü düzeyindedir. Makalenin açıklaması bizim sonucumuzu da destekler: view olayları diziyi uzatır ve sabit dizi uzunluğunda daha bilgilendirici satın alma olaylarını dışarı iter.
+
+\subsection{RQ2: Çapraz Alan (Retail + Marketplace)}
+MD$\rightarrow$SD eğitimi (iki alanla eğitip yalnız retail'de tahmin) SASRec'te Recall@200'ü \%7,7 artırmıştır; makaledeki artış \%7,0'dır (Tablo~\ref{tab:rq2}). Bu, makaleye en yakın çıkan bulgumuzdur. Deney temel ayarlarla, \texttt{sd\_pos} ile aynı test kullanıcıları üzerinde yapılmıştır.
+
+\begin{table}[htbp]
+\caption{RQ2: Çapraz Alan Eğitimi (Recall@200)}
+\label{tab:rq2}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}llccc@{}}
+\toprule
+Model & Kaynak & SD & MD$\rightarrow$SD & MD \\
+\midrule
+\multirow{2}{*}{SASRec} & Bizim & 0,100 & 0,108 (+\%7,7) & 0,089 ($-$\%11,3) \\
+ & Makale & 0,142 & 0,152 (+\%7,0) & 0,036 ($-$\%74,6) \\
+\midrule
+\multirow{2}{*}{HSTU} & Bizim & 0,087 & 0,109 (+\%26,1) & 0,097 (+\%12,3) \\
+ & Makale & 0,152 & 0,163 (+\%7,2) & 0,038 ($-$\%75,6) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+MD$\rightarrow$SD her iki modelde de kazanç sağlar; makalenin ``en güvenli aktarım yolu MD$\rightarrow$SD'' bulgusu doğrulanmıştır. Tam MD eğitiminde ise sonuç makaleden belirgin biçimde ayrılır (Bölüm~\ref{sec:disc}).
+
+\section{Tartışma}
+\label{sec:disc}
+
+\subsection{Makaleyle Uyumlu Bulgular}
+\begin{itemize}
+\item Retail'de en güçlü yöntem kişisel popülerliktir. Yüksek tekrar oranı (5,37) ve test hedeflerinin \%94'ünün eğitimde görülmesi bunu açıklar. Haftalık market alışverişinde kullanıcının geçmişte aldığı ürünler, karmaşık modellerin öğrendiği örüntülerden daha güçlü bir sinyaldir.
+\item Klasik modellerin sıralaması (TopPers $>$ ALS $>$ NCF $>$ TopPop) korunmuştur. NCF ile NCF-BPR arasındaki sıra makalenin tersidir, ancak fark 0,003'tür.
+\item İyileştirmeden sonra HSTU $>$ SASRec sıralaması elde edilmiştir.
+\item MD$\rightarrow$SD eğitimi güvenli bir kazanç sağlar.
+\item View olayları retail'de HSTU'ya zarar verir.
+\end{itemize}
+
+\subsection{Makaleden Farklı Bulgular}
+\textit{Klasik modeller makalenin \%7--30 üzerinde.} Bu modeller teste girmeden önce val haftası dahil geçmişle yeniden kurulmuştur; resmi kod yalnız eğitim dönemini kullanır. Test haftasına bir hafta daha yakın veri, özellikle tekrar alımlarda büyük avantajdır.
+
+\textit{Sıralı modeller makalenin \%13--21 gerisinde.} Model boyutu ve dizi uzunluğu T4'e göre küçültülmüş, hiperparametre ızgarası dar tutulmuş ve scalable CE yerine örneklenmiş softmax kullanılmıştır. Ablasyon, negatif seçiminin bu farkın en büyük kaynağı olduğunu göstermektedir: yalnız bu değişiklik HSTU'da açığı \%43'ten \%13'e indirmiştir. Bu, makalenin neden tam kataloğa yakın bir kayıp seçtiğini deneysel olarak destekler.
+
+\textit{Tam MD eğitiminde büyük düşüş görülmedi.} SASRec'te $-$\%11, HSTU'da +\%12 değişim ölçülmüştür (makale yaklaşık $-$\%75). \texttt{md\_pos} ayarı yalnız retail kullanıcılarını içerir ve marketplace yalnızca $\sim$0,8 milyon olay ekler; offers alanı eklenmemiştir. Makalenin açıkladığı ``büyük alanın küçük alanı bastırması'' bu ayarda oluşmamıştır. HSTU'daki artışın bir kısmı, temel HSTU'nun zayıf eğitilmiş olmasından da kaynaklanıyor olabilir.
+
+\textit{RQ3'te SASRec view'lerden etkilenmedi.} Örneklem küçüktür (1.148 kullanıcı) ve dizi uzunluğu 200 ile sınırlıdır; sonuç temkinle yorumlanmalıdır.
+
+\subsection{Sınırlılıklar}
+\begin{itemize}
+\item RQ1 yapılamamıştır, çünkü orijinal iç veri paylaşılmamıştır. Makaleye göre anonimleştirme retail'de Recall@200'ü \%24--36 düşürür ama sıralamayı korur.
+\item RQ4 (tam veri, 135 milyar etkileşim) 8$\times$H100 ve 1~TB RAM gerektirdiğinden yapılamamıştır.
+\item Her deney tek tohumla çalıştırılmıştır; 0,005'in altındaki farklar istatistiksel olarak anlamlı kabul edilmemelidir.
+\item RQ2 ve RQ3 deneyleri iyileştirilmiş (v2) ayarla tekrarlanmamıştır.
+\end{itemize}
+
+\section{Sonuç}
+T-ECD makalesinin retail sonuçları, açık T-ECD-Small verisi ve tek bir T4 GPU ile büyük ölçüde yeniden üretilmiştir. Makalenin üç ana bulgusu doğrulanmıştır: (i) tekrarlı tüketimin yoğun olduğu retail alanında basit kişisel popülerlik tüm öğrenen modelleri geçer; (ii) alanlar arası bilgi, hedef alan sabit tutulduğunda (MD$\rightarrow$SD) küçük ama güvenilir bir kazanç sağlar; (iii) view olayları retail'de sıralı modellere her zaman yardım etmez.
+
+Çalışmanın kendi katkısı ablasyon deneyidir: sıralı modellerdeki açığın büyük kısmı model boyutundan değil, eğitimde kullanılan negatif örneklerin seçiminden kaynaklanmaktadır. Popülerlik karışımlı negatifler ve logQ düzeltmesi HSTU'nun Recall@200 değerini 0,087'den 0,132'ye çıkarmıştır. Sonraki adım olarak öğrenme oranı takvimi resmi koddaki 4 epokluk düzene göre ayarlanabilir ve RQ2 ile RQ3 iyileştirilmiş ayarla tekrarlanabilir.
+
+Tüm deneyler, raporla birlikte teslim edilen beş Google Colab not defteriyle yeniden üretilebilir: \texttt{01\_veri\_inceleme} (veri yapısı), \texttt{02\_veri\_on\_isleme} (veri hazırlama ve keşifsel analiz), \texttt{03\_temel\_modeller} (klasik modeller), \texttt{04\_sasrec\_hstu} (sıralı modeller, RQ2 ve RQ3) ve \texttt{05\_sirali\_model\_iyilestirme} (sıralı model ablasyonu). Tüm sayısal sonuçlar \texttt{results.csv} dosyasında yer almaktadır.
+
+\begin{thebibliography}{00}
+\bibitem{tecd} K. Liakhnovich, A. Nikiforova, N. Matveev, M. Skurikhin, I. Veselov, and M. Ananyeva, ``T-ECD: A large-scale cross-domain e-commerce dataset for industrial recommender systems,'' in \textit{Proc. 32nd ACM SIGKDD Conf. Knowledge Discovery and Data Mining (KDD '26)}, Jeju, Korea, 2026, doi: 10.1145/3770855.3817588.
+\bibitem{hf} T-Tech, ``T-ECD dataset,'' Hugging Face. [Online]. Available: \url{https://huggingface.co/datasets/t-tech/T-ECD}
+\bibitem{code} K. Liakhnovich, ``tecd-baselines,'' GitHub repository. [Online]. Available: \url{https://github.com/kliakhnovich/tecd-baselines}
+\bibitem{sasrec} W.-C. Kang and J. McAuley, ``Self-attentive sequential recommendation,'' in \textit{Proc. IEEE Int. Conf. Data Mining (ICDM)}, 2018, pp. 197--206.
+\bibitem{hstu} J. Zhai \textit{et al.}, ``Actions speak louder than words: Trillion-parameter sequential transducers for generative recommendations,'' in \textit{Proc. 41st Int. Conf. Machine Learning (ICML)}, 2024.
+\bibitem{ncf} X. He, L. Liao, H. Zhang, L. Nie, X. Hu, and T.-S. Chua, ``Neural collaborative filtering,'' in \textit{Proc. 26th Int. Conf. World Wide Web (WWW)}, 2017, pp. 173--182.
+\bibitem{als} Y. Hu, Y. Koren, and C. Volinsky, ``Collaborative filtering for implicit feedback datasets,'' in \textit{Proc. 8th IEEE Int. Conf. Data Mining (ICDM)}, 2008, pp. 263--272.
+\bibitem{logq} X. Yi \textit{et al.}, ``Sampling-bias-corrected neural modeling for large corpus item recommendations,'' in \textit{Proc. 13th ACM Conf. Recommender Systems (RecSys)}, 2019, pp. 269--277.
+\end{thebibliography}
+
+\end{document}
